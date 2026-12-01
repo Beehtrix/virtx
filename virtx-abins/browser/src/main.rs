@@ -119,23 +119,13 @@ mod tests {
         args.iter().map(OsString::from).collect()
     }
 
-    /// Takes `AGENT_BROWSER_SESSION` out of the process's environment and puts back what it was
-    /// when dropped, a failed assertion included.
+    /// What `AGENT_BROWSER_SESSION` was when a test took hold of it, put back when dropped, a
+    /// failed assertion included.
     struct Variable(Option<OsString>);
-
-    impl Variable {
-        fn unset() -> Self {
-            let saved = Self(env::var_os(VARIABLE));
-            // SAFETY: the only test that reads the variable is the one holding this, and the
-            // others name a session in their arguments, which `session` takes before it looks.
-            unsafe { env::remove_var(VARIABLE) };
-            saved
-        }
-    }
 
     impl Drop for Variable {
         fn drop(&mut self) {
-            // SAFETY: as in `unset`.
+            // SAFETY: as in `session_without_a_flag_is_the_variable_else_default`.
             unsafe {
                 match &self.0 {
                     Some(value) => env::set_var(VARIABLE, value),
@@ -173,19 +163,22 @@ mod tests {
 
     #[test]
     fn session_without_a_flag_is_the_variable_else_default() {
-        let _variable = Variable::unset();
+        let _variable = Variable(env::var_os(VARIABLE));
+        // SAFETY: this is the only test that reads the variable; the others name a session in
+        // their arguments, which `session` takes before it looks at the variable.
+        unsafe { env::remove_var(VARIABLE) };
 
         assert_eq!(session(&args(&["open", "https://example.com"])), "default");
         assert_eq!(session(&args(&[])), "default");
         assert_eq!(session(&args(&["--session="])), "default");
 
-        // SAFETY: as in `Variable::unset`.
+        // SAFETY: as above.
         unsafe { env::set_var(VARIABLE, "from-variable") };
         assert_eq!(session(&args(&["open"])), "from-variable");
         assert_eq!(session(&args(&["--session=work"])), "work");
         assert_eq!(session(&args(&["--session", "work"])), "work");
 
-        // SAFETY: as in `Variable::unset`.
+        // SAFETY: as above.
         unsafe { env::set_var(VARIABLE, "") };
         assert_eq!(session(&args(&["open"])), "default");
     }
