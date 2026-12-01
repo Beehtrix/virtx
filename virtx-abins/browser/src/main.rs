@@ -131,11 +131,6 @@ mod tests {
             unsafe { env::remove_var(VARIABLE) };
             saved
         }
-
-        fn set(&self, value: &str) {
-            // SAFETY: as in `unset`.
-            unsafe { env::set_var(VARIABLE, value) };
-        }
     }
 
     impl Drop for Variable {
@@ -178,18 +173,20 @@ mod tests {
 
     #[test]
     fn session_without_a_flag_is_the_variable_else_default() {
-        let variable = Variable::unset();
+        let _variable = Variable::unset();
 
         assert_eq!(session(&args(&["open", "https://example.com"])), "default");
         assert_eq!(session(&args(&[])), "default");
         assert_eq!(session(&args(&["--session="])), "default");
 
-        variable.set("from-variable");
+        // SAFETY: as in `Variable::unset`.
+        unsafe { env::set_var(VARIABLE, "from-variable") };
         assert_eq!(session(&args(&["open"])), "from-variable");
         assert_eq!(session(&args(&["--session=work"])), "work");
         assert_eq!(session(&args(&["--session", "work"])), "work");
 
-        variable.set("");
+        // SAFETY: as in `Variable::unset`.
+        unsafe { env::set_var(VARIABLE, "") };
         assert_eq!(session(&args(&["open"])), "default");
     }
 }
