@@ -108,3 +108,88 @@ fn gone(pid: &Path) -> bool {
         .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
     booted.is_some_and(|booted| written < booted) || !running
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VARIABLE: &str = "AGENT_BROWSER_SESSION";
+
+    fn args(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    /// Takes `AGENT_BROWSER_SESSION` out of the process's environment and puts back what it was
+    /// when dropped, a failed assertion included.
+    struct Variable(Option<OsString>);
+
+    impl Variable {
+        fn unset() -> Self {
+            let saved = Self(env::var_os(VARIABLE));
+            // SAFETY: the only test that reads the variable is the one holding this, and the
+            // others name a session in their arguments, which `session` takes before it looks.
+            unsafe { env::remove_var(VARIABLE) };
+            saved
+        }
+
+        fn set(&self, value: &str) {
+            // SAFETY: as in `unset`.
+            unsafe { env::set_var(VARIABLE, value) };
+        }
+    }
+
+    impl Drop for Variable {
+        fn drop(&mut self) {
+            // SAFETY: as in `unset`.
+            unsafe {
+                match &self.0 {
+                    Some(value) => env::set_var(VARIABLE, value),
+                    None => env::remove_var(VARIABLE),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn session_flag_names_the_session_with_an_equals_sign_or_a_space() {
+        assert_eq!(session(&args(&["open", "--session=work"])), "work");
+        assert_eq!(session(&args(&["open", "--session", "work"])), "work");
+    }
+
+    #[test]
+    fn last_session_flag_wins() {
+        assert_eq!(
+            session(&args(&["--session=first", "--session=second"])),
+            "second"
+        );
+        assert_eq!(
+            session(&args(&["--session", "first", "--session", "second"])),
+            "second"
+        );
+        assert_eq!(
+            session(&args(&["--session=first", "--session", "second"])),
+            "second"
+        );
+        assert_eq!(
+            session(&args(&["--session", "first", "--session=second"])),
+            "second"
+        );
+    }
+
+    #[test]
+    fn session_without_a_flag_is_the_variable_else_default() {
+        let variable = Variable::unset();
+
+        assert_eq!(session(&args(&["open", "https://example.com"])), "default");
+        assert_eq!(session(&args(&[])), "default");
+        assert_eq!(session(&args(&["--session="])), "default");
+
+        variable.set("from-variable");
+        assert_eq!(session(&args(&["open"])), "from-variable");
+        assert_eq!(session(&args(&["--session=work"])), "work");
+        assert_eq!(session(&args(&["--session", "work"])), "work");
+
+        variable.set("");
+        assert_eq!(session(&args(&["open"])), "default");
+    }
+}
